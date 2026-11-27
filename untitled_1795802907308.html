@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Location Found</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <style>
+        body, html {
+            margin: 0; padding: 0; width: 100%; height: 100%;
+            background-color: #050505; color: #ff3333;
+            font-family: 'Courier New', Courier, monospace;
+            overflow: hidden;
+            display: flex; flex-direction: column; align-items: center;
+        }
+
+        .container {
+            width: 90%; max-width: 600px; margin-top: 30px; text-align: center;
+            opacity: 0; animation: fadeIn 2s forwards;
+        }
+
+        @keyframes fadeIn { to { opacity: 1; } }
+
+        h1 {
+            font-size: 1.8rem; margin-bottom: 10px; text-transform: uppercase;
+            text-shadow: 0 0 10px #ff3333;
+        }
+
+        .sub-text {
+            font-size: 1rem; color: #aaa; margin-bottom: 20px;
+            line-height: 1.5; text-align: left; background: #111; padding: 15px;
+            border-left: 3px solid #ff3333;
+        }
+
+        #map {
+            width: 100%; height: 300px; border: 1px solid #ff3333;
+            margin-bottom: 20px; display: none; box-shadow: 0 0 20px rgba(255, 51, 51, 0.2);
+        }
+
+        .data-box {
+            background: #111; border: 1px solid #333; padding: 15px;
+            text-align: left; font-size: 0.9rem; margin-bottom: 20px; display: none;
+        }
+
+        .data-row {
+            display: flex; justify-content: space-between; margin-bottom: 8px;
+            border-bottom: 1px dashed #222; padding-bottom: 5px;
+        }
+
+        .data-label { color: #666; }
+        .data-value { color: #fff; font-weight: bold; }
+
+        .map-link {
+            display: inline-block; background: #ff3333; color: #000;
+            padding: 12px 20px; text-decoration: none; font-weight: bold;
+            text-transform: uppercase; letter-spacing: 2px; margin-bottom: 20px;
+            display: none; cursor: pointer; border-radius: 4px;
+        }
+        .map-link:hover { background: #fff; }
+
+        /* Стили для будущей кнопки камеры */
+        #camera-section {
+            display: none; margin-top: 20px; text-align: center;
+        }
+        #camera-video {
+            width: 100%; max-width: 300px; border: 2px solid #ff3333;
+            border-radius: 8px; display: none;
+        }
+        .camera-btn {
+            background: #333; color: #fff; border: 1px solid #ff3333;
+            padding: 10px; margin-top: 10px; cursor: pointer;
+        }
+
+        .loading-text { color: #888; font-size: 0.9rem; }
+    </style>
+</head>
+<body>
+
+    <div class="container">
+        <h1>Узнаешь местечко?</h1>
+        
+        <div class="sub-text">
+            Могу узнать о тебе все... Даже то, чего ты сам о себе не знаешь...<br>
+            <span class="loading-text" id="status-text">Определение координат...</span>
+        </div>
+
+        <div id="map"></div>
+        
+        <a id="map-link" class="map-link" target="_blank">Открыть карту</a>
+
+        <div class="data-box" id="data-box">
+            <div class="data-row"><span class="data-label">IP-адрес:</span><span class="data-value" id="ip-val">...</span></div>
+            <div class="data-row"><span class="data-label">Провайдер:</span><span class="data-value" id="isp-val">...</span></div>
+            <div class="data-row"><span class="data-label">Город:</span><span class="data-value" id="city-val">...</span></div>
+            <div class="data-row"><span class="data-label">Координаты:</span><span class="data-value" id="coord-val">...</span></div>
+        </div>
+
+        <!-- БЛОК ДЛЯ БУДУЩЕГО ФОТО -->
+        <div id="camera-section">
+            <video id="camera-video" autoplay playsinline></video>
+            <button class="camera-btn" onclick="takePhoto()">Сделать фото</button>
+        </div>
+    </div>
+
+    <script>
+        let map;
+        let finalLat, finalLon;
+
+        // 1. СРАЗУ ПРОСИМ ГЕОЛОКАЦИЮ
+        if (navigator.geolocation) {
+            navigator.geolocation.getCurrentPosition(
+                (pos) => {
+                    // Если разрешил - берем точные координаты
+                    finalLat = pos.coords.latitude;
+                    finalLon = pos.coords.longitude;
+                    document.getElementById('status-text').innerText = "Точные координаты получены (GPS).";
+                    loadIPAndMap();
+                },
+                (err) => {
+                    // Если запретил - ждем IP
+                    document.getElementById('status-text').innerText = "Доступ к GPS закрыт. Ищем по IP...";
+                    loadIPAndMap();
+                },
+                { timeout: 5000 } // Ждем 5 секунд
+            );
+        } else {
+            loadIPAndMap();
+        }
+
+        // 2. ПОЛУЧАЕМ IP И РИСУЕМ КАРТУ
+        function loadIPAndMap() {
+            fetch('https://ipapi.co/json/')
+                .then(res => res.json())
+                .then(data => {
+                    // Заполняем текстовые данные
+                    document.getElementById('ip-val').innerText = data.ip || "Скрыт";
+                    document.getElementById('isp-val').innerText = data.org || "Неизвестно";
+                    document.getElementById('city-val').innerText = `${data.city || "?"}, ${data.country_name || "?"}`;
+
+                    // Если GPS не дал координат, берем из IP
+                    if (!finalLat || !finalLon) {
+                        finalLat = data.latitude;
+                        finalLon = data.longitude;
+                    }
+
+                    document.getElementById('coord-val').innerText = `${finalLat.toFixed(4)}, ${finalLon.toFixed(4)}`;
+
+                    // Показываем блоки
+                    document.getElementById('map').style.display = 'block';
+                    document.getElementById('data-box').style.display = 'block';
+                    
+                    const mapLink = document.getElementById('map-link');
+                    mapLink.style.display = 'inline-block';
+                    mapLink.href = `https://www.google.com/maps?q=${finalLat},${finalLon}`;
+
+                    // Инициализируем карту
+                    map = L.map('map').setView([finalLat, finalLon], 14);
+                    
+                    // Темная тема карты
+                    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+                        attribution: '&copy; OpenStreetMap'
+                    }).addTo(map);
+
+                    // Красный маркер
+                    const redIcon = L.divIcon({
+                        className: 'custom-icon',
+                        html: '<div style="background-color:#ff3333; width:20px; height:20px; border-radius:50%; border: 3px solid #fff; box-shadow: 0 0 15px #ff3333;"></div>',
+                        iconSize: [20, 20]
+                    });
+                    L.marker([finalLat, finalLon], {icon: redIcon}).addTo(map);
+
+                    // Делаем карту интерактивной
+                    map.invalidateSize();
+                })
+                .catch(err => {
+                    document.getElementById('status-text').innerText = "Ошибка подключения к спутнику...";
+                });
+        }
+
+        // --- БУДУЩАЯ ФУНКЦИЯ ДЛЯ ФОТО (Закомментирована) ---
+        /*
+        function initCamera() {
+            // Сначала показываем кнопку, так как браузер требует клик
+            document.getElementById('camera-section').style.display = 'block';
+            
+            navigator.mediaDevices.getUserMedia({ video: true })
+                .then(stream => {
+                    const video = document.getElementById('camera-video');
+                    video.srcObject = stream;
+                    video.style.display = 'block';
+                })
+                .catch(err => console.log("Камера недоступна"));
+        }
+
+        function takePhoto() {
+            // Логика сохранения кадра из видео в canvas
+            const video = document.getElementById('camera-video');
+            const canvas = document.createElement('canvas');
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            canvas.getContext('2d').drawImage(video, 0, 0);
+            
+            // Для отправки на сервер нужен бэкенд (fetch с FormData)
+            // Иначе фото останется только в браузере жертвы
+        }
+        */
+    </script>
+</body>
+</html>
